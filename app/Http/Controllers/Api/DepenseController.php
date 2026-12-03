@@ -21,7 +21,8 @@ class DepenseController extends Controller
     public function index(Request $request)
     {
         $query = Depense::with(['depenseCategory', 'company', 'user', 'validatedBy:id,name'])
-            ->where('company_id', auth()->user()->company_id);
+            ->where('company_id', auth()->user()->company_id)
+            ->when($this->onlyOwnExpenses($request), fn ($q) => $q->where('user_id', auth()->id()));
 
         if ($request->filled('hotel_section')) {
             $query->where('hotel_section', $request->hotel_section);
@@ -116,9 +117,12 @@ class DepenseController extends Controller
         });
     }
 
-    public function show(Depense $depense)
+    public function show(Request $request, Depense $depense)
     {
         if ($depense->company_id !== auth()->user()->company_id) {
+            abort(403);
+        }
+        if ($this->onlyOwnExpenses($request) && $depense->user_id !== auth()->id()) {
             abort(403);
         }
 
@@ -210,9 +214,12 @@ class DepenseController extends Controller
     /**
      * Serve the justification file from the database.
      */
-    public function justification(Depense $depense)
+    public function justification(Request $request, Depense $depense)
     {
         if ($depense->company_id !== auth()->user()->company_id) {
+            abort(403);
+        }
+        if ($this->onlyOwnExpenses($request) && $depense->user_id !== auth()->id()) {
             abort(403);
         }
 
@@ -395,7 +402,8 @@ class DepenseController extends Controller
     public function export(Request $request)
     {
         $query = Depense::with(['depenseCategory', 'user'])
-            ->where('company_id', auth()->user()->company_id);
+            ->where('company_id', auth()->user()->company_id)
+            ->when($this->onlyOwnExpenses($request), fn ($q) => $q->where('user_id', auth()->id()));
 
         if ($request->filled('start_date')) {
             $query->whereDate('created_at', '>=', $request->start_date);
@@ -448,6 +456,15 @@ class DepenseController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * Hors admin / super admin, seules ses propres dépenses sont visibles.
+     * Les dépenses hôtel restent partagées par section (caisse commune).
+     */
+    private function onlyOwnExpenses(Request $request): bool
+    {
+        return ! auth()->user()->isAdministrator() && ! $request->is('api/hotel/*');
     }
 
     private function isAuthorOrAdmin(Depense $depense): bool

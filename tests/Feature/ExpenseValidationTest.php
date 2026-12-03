@@ -361,4 +361,40 @@ class ExpenseValidationTest extends TestCase
             ->assertJsonPath('data.balance', 0)
             ->assertJsonPath('data.movements.total', 0);
     }
+
+    public function test_non_admin_only_sees_own_expenses(): void
+    {
+        $own = $this->createPendingExpense(1000);
+
+        $colleague = User::factory()->create(['company_id' => $this->company->id]);
+        $this->actingAs($colleague);
+        $other = Depense::findOrFail($this->postJson('/api/depenses', [
+            'name' => 'Transport',
+            'montant' => 300,
+            'depense_category_id' => $this->category->id,
+        ])->assertCreated()->json('data.id'));
+
+        $this->actingAs($this->cashier);
+        $this->getJson('/api/depenses')
+            ->assertOk()
+            ->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.data.0.id', $own->id);
+        $this->getJson("/api/depenses/{$own->id}")->assertOk();
+        $this->getJson("/api/depenses/{$other->id}")->assertForbidden();
+        $this->getJson("/api/depenses/{$other->id}/justification")->assertForbidden();
+    }
+
+    public function test_admin_and_super_admin_see_all_company_expenses(): void
+    {
+        $this->createPendingExpense(1000);
+        $this->createPendingExpense(500);
+
+        $this->actingAs($this->admin);
+        $this->getJson('/api/depenses')->assertOk()->assertJsonPath('data.total', 2);
+
+        $superAdmin = User::factory()->create(['company_id' => $this->company->id]);
+        $superAdmin->roles()->attach(Role::factory()->create(['name' => 'super_admin']));
+        $this->actingAs($superAdmin);
+        $this->getJson('/api/depenses')->assertOk()->assertJsonPath('data.total', 2);
+    }
 }

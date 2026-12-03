@@ -36,6 +36,11 @@ class StockMovementController extends Controller
             ->orderBy('updated_at', 'desc')
             ->get();
 
+        // Prix réellement facturé au POS, pour que la page et ses exports
+        // affichent le même prix que les ventes
+        $withPromo = (bool) request()->user()?->isSuperAdmin();
+        $stocks->each(fn (WarehouseProduct $stock) => $stock->setAttribute('sale_price', $stock->salePrice($withPromo)));
+
         // Produits disponibles pour ajout
         $availableProducts = Product::select('id', 'item_code', 'item_designation', 'item_measurement_unit')
             ->orderBy('item_designation')

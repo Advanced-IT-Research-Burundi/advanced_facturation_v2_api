@@ -9,7 +9,15 @@ use App\Imports\ProductImport;
 use App\Models\Product;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\Rule;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithColumnWidths;
+use Maatwebsite\Excel\Concerns\WithHeadings;
+use Maatwebsite\Excel\Concerns\WithMapping;
+use Maatwebsite\Excel\Concerns\WithStyles;
 use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 class ImportExportController extends Controller
 {
@@ -135,17 +143,7 @@ class ImportExportController extends Controller
      */
     public function exportSales(Request $request)
     {
-        $validated = $request->validate([
-            'start_date' => 'required|date_format:Y-m-d',
-            'end_date' => 'required|date_format:Y-m-d|after_or_equal:start_date',
-            'include_unvalidated' => 'sometimes|boolean',
-        ]);
-
-        $export = new SalesExport(
-            $validated['start_date'],
-            $validated['end_date'],
-            $request->boolean('include_unvalidated'),
-        );
+        [$export, $validated] = $this->salesExportFromRequest($request);
 
         if (! $export->query()->exists()) {
             return response()->json([
@@ -154,16 +152,66 @@ class ImportExportController extends Controller
             ], Response::HTTP_NOT_FOUND);
         }
 
-        $filename = "ventes_{$validated['start_date']}_au_{$validated['end_date']}.xlsx";
+        $format = $validated['format'] ?? 'xlsx';
+        $filename = "ventes_{$validated['start_date']}_au_{$validated['end_date']}.{$format}";
 
-        return Excel::download($export, $filename);
+        return Excel::download($export, $filename, $format === 'xls' ? \Maatwebsite\Excel\Excel::XLS : \Maatwebsite\Excel\Excel::XLSX);
+    }
+
+    /**
+     * Aperçu (JSON) des lignes de l'export des ventes, utilisé pour l'affichage
+     * à l'écran et l'export PDF.
+     */
+    public function previewSales(Request $request)
+    {
+        [$export] = $this->salesExportFromRequest($request);
+
+        $rows = $export->previewRows();
+
+        return sendResponse([
+            'available_columns' => collect(SalesExport::COLUMNS)
+                ->map(fn (array $column, string $key) => ['key' => $key, 'label' => $column['label']])
+                ->values(),
+            'columns' => $export->columns(),
+            'rows' => $rows,
+            'totals' => [
+                'invoices_count' => count(array_unique(array_column($rows, 'invoice_number'))),
+                'amount_htva' => round(array_sum(array_column($rows, 'amount_htva')), 2),
+                'tva' => round(array_sum(array_column($rows, 'tva')), 2),
+                'amount_tvac' => round(array_sum(array_column($rows, 'amount_tvac')), 2),
+            ],
+        ], 'Aperçu des ventes');
+    }
+
+    /**
+     * @return array{0: SalesExport, 1: array<string, mixed>}
+     */
+    private function salesExportFromRequest(Request $request): array
+    {
+        $validated = $request->validate([
+            'start_date' => 'required|date_format:Y-m-d',
+            'end_date' => 'required|date_format:Y-m-d|after_or_equal:start_date',
+            'include_unvalidated' => 'sometimes|boolean',
+            'format' => 'sometimes|in:xlsx,xls',
+            'columns' => 'sometimes|array|min:1',
+            'columns.*' => ['string', Rule::in(array_keys(SalesExport::COLUMNS))],
+        ]);
+
+        $export = new SalesExport(
+            $validated['start_date'],
+            $validated['end_date'],
+            $request->boolean('include_unvalidated'),
+            $validated['columns'] ?? null,
+        );
+
+        return [$export, $validated];
     }
 }
 
 /**
  * Export des produits avec données réelles
  */
-class ProductDataExport implements \Maatwebsite\Excel\Concerns\FromQuery, \Maatwebsite\Excel\Concerns\WithColumnWidths, \Maatwebsite\Excel\Concerns\WithHeadings, \Maatwebsite\Excel\Concerns\WithMapping, \Maatwebsite\Excel\Concerns\WithStyles
+class ProductDataExport implements FromQuery, WithColumnWidths, WithHeadings, WithMapping, WithStyles
 {
     protected $request;
 
@@ -220,7 +268,7 @@ class ProductDataExport implements \Maatwebsite\Excel\Concerns\FromQuery, \Maatw
         ];
     }
 
-    public function styles(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet)
+    public function styles(Worksheet $sheet)
     {
         return [
             1 => [
@@ -229,7 +277,7 @@ class ProductDataExport implements \Maatwebsite\Excel\Concerns\FromQuery, \Maatw
                     'color' => ['rgb' => 'FFFFFF'],
                 ],
                 'fill' => [
-                    'fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID,
+                    'fillType' => Fill::FILL_SOLID,
                     'startColor' => ['rgb' => '10B981'],
                 ],
             ],

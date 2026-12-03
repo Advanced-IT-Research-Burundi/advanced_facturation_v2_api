@@ -3,15 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
-use App\Models\Customer;
-use App\Models\Product;
 use App\Models\WarehouseProduct;
-use App\Models\StockMovement;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Carbon\Carbon;
 
 class AnalyticsController extends Controller
 {
@@ -27,7 +25,7 @@ class AnalyticsController extends Controller
         $endDate = $request->get('end_date');
 
         // Déterminer la période
-        if (!$startDate || !$endDate) {
+        if (! $startDate || ! $endDate) {
             switch ($period) {
                 case 'day':
                     $startDate = Carbon::now()->subDays(30)->startOfDay();
@@ -54,6 +52,11 @@ class AnalyticsController extends Controller
             $endDate = Carbon::parse($endDate)->endOfDay();
         }
 
+        // Hors admin : jamais avant les 30 derniers jours
+        if (! $user->isAdministrator()) {
+            $startDate = $startDate->max(Invoice::dashboardHistoryStart());
+        }
+
         // Format de groupement selon la période
         $groupFormat = match ($period) {
             'day' => '%Y-%m-%d',
@@ -64,6 +67,7 @@ class AnalyticsController extends Controller
         };
 
         $sales = Invoice::where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->where('invoice_type', 'FN')
             ->whereBetween('created_at', [$startDate, $endDate])
             ->selectRaw("DATE_FORMAT(created_at, '{$groupFormat}') as period_key")
@@ -86,7 +90,7 @@ class AnalyticsController extends Controller
                 $date = Carbon::createFromFormat('Y-m-d', $item->period_key);
                 $label = $date->format('d/m');
             } elseif ($period === 'week') {
-                $label = 'S' . substr($item->period_key, -2);
+                $label = 'S'.substr($item->period_key, -2);
             }
 
             return [
@@ -115,7 +119,7 @@ class AnalyticsController extends Controller
                 'end_date' => $endDate->format('Y-m-d'),
                 'chart' => $chartData,
                 'totals' => $totals,
-            ]
+            ],
         ]);
     }
 
@@ -133,10 +137,11 @@ class AnalyticsController extends Controller
         $topProducts = InvoiceItem::query()
             ->join('invoices', 'invoice_items.invoice_id', '=', 'invoices.id')
             ->where('invoices.company_id', $companyId)
+            ->whereIn('invoices.id', Invoice::select('id')->visibleOnDashboard($user))
             ->where('invoices.invoice_type', 'FN')
             ->whereBetween('invoices.created_at', [
                 Carbon::parse($startDate)->startOfDay(),
-                Carbon::parse($endDate)->endOfDay()
+                Carbon::parse($endDate)->endOfDay(),
             ])
             ->select(
                 'invoice_items.item_designation as product_name',
@@ -169,7 +174,7 @@ class AnalyticsController extends Controller
                 ],
                 'products' => $topProducts,
                 'total_sales' => $totalSales,
-            ]
+            ],
         ]);
     }
 
@@ -186,10 +191,11 @@ class AnalyticsController extends Controller
 
         $topCustomers = Invoice::query()
             ->where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->where('invoice_type', 'FN')
             ->whereBetween('created_at', [
                 Carbon::parse($startDate)->startOfDay(),
-                Carbon::parse($endDate)->endOfDay()
+                Carbon::parse($endDate)->endOfDay(),
             ])
             ->select(
                 'customer_id',
@@ -236,7 +242,7 @@ class AnalyticsController extends Controller
                 ],
                 'customers' => $topCustomers,
                 'total_revenue' => $totalRevenue,
-            ]
+            ],
         ]);
     }
 
@@ -300,7 +306,7 @@ class AnalyticsController extends Controller
                     'warning' => $warning,
                 ],
                 'alerts' => $alerts,
-            ]
+            ],
         ]);
     }
 
@@ -312,19 +318,23 @@ class AnalyticsController extends Controller
         $user = $request->user();
         $companyId = $user->company_id;
 
+        // Hors admin : ses propres factures des 30 derniers jours, sans comparaison au mois précédent
+        $onlyOwnHistory = ! $user->isAdministrator();
+
         // Période actuelle vs précédente
-        $currentStart = Carbon::now()->startOfMonth();
+        $currentStart = $onlyOwnHistory ? Invoice::dashboardHistoryStart() : Carbon::now()->startOfMonth();
         $currentEnd = Carbon::now();
         $previousStart = Carbon::now()->subMonth()->startOfMonth();
         $previousEnd = Carbon::now()->subMonth()->endOfMonth();
 
         // Ventes du mois
         $currentSales = Invoice::where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->where('invoice_type', 'FN')
             ->whereBetween('created_at', [$currentStart, $currentEnd])
             ->sum('invoice_total_amount');
 
-        $previousSales = Invoice::where('company_id', $companyId)
+        $previousSales = $onlyOwnHistory ? 0 : Invoice::where('company_id', $companyId)
             ->where('invoice_type', 'FN')
             ->whereBetween('created_at', [$previousStart, $previousEnd])
             ->sum('invoice_total_amount');
@@ -335,11 +345,12 @@ class AnalyticsController extends Controller
 
         // Factures du mois
         $currentInvoices = Invoice::where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->where('invoice_type', 'FN')
             ->whereBetween('created_at', [$currentStart, $currentEnd])
             ->count();
 
-        $previousInvoices = Invoice::where('company_id', $companyId)
+        $previousInvoices = $onlyOwnHistory ? 0 : Invoice::where('company_id', $companyId)
             ->where('invoice_type', 'FN')
             ->whereBetween('created_at', [$previousStart, $previousEnd])
             ->count();
@@ -350,6 +361,7 @@ class AnalyticsController extends Controller
 
         // Clients actifs
         $activeCustomers = Invoice::where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->whereBetween('created_at', [$currentStart, $currentEnd])
             ->distinct('customer_id')
             ->count('customer_id');
@@ -366,11 +378,13 @@ class AnalyticsController extends Controller
 
         // Ventes aujourd'hui
         $todaySales = Invoice::where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->where('invoice_type', 'FN')
             ->whereDate('created_at', Carbon::today())
             ->sum('invoice_total_amount');
 
         $todayInvoices = Invoice::where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->where('invoice_type', 'FN')
             ->whereDate('created_at', Carbon::today())
             ->count();
@@ -397,7 +411,7 @@ class AnalyticsController extends Controller
                     'total' => $totalStock,
                     'low_stock_alerts' => $lowStockCount,
                 ],
-            ]
+            ],
         ]);
     }
 }

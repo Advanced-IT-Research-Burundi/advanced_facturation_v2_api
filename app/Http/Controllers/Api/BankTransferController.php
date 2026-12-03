@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BankTransfer;
+use App\Models\BankWithdrawal;
 use App\Models\CashMovement;
 use App\Models\CashRegister;
 use App\Models\CashTransfer;
@@ -70,7 +71,10 @@ class BankTransferController extends Controller
                 'has_full_access' => $hasFullAccess,
                 'can_validate' => $this->isAdminUser($user),
                 'summary' => [
-                    'balance' => $hasFullAccess ? (float) $acceptedBySource->sum() : null,
+                    'balance' => $hasFullAccess ? BankWithdrawal::bankBalance($companyId) : null,
+                    'withdrawn' => $hasFullAccess
+                        ? (float) BankWithdrawal::where('company_id', $companyId)->where('status', 'accepted')->sum('amount')
+                        : null,
                     'by_source' => $hasFullAccess
                         ? collect(BankTransfer::SOURCES)->map(fn ($label, $source) => (float) $acceptedBySource->get($source, 0))
                         : null,

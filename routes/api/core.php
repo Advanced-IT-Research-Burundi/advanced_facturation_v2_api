@@ -37,8 +37,8 @@ Route::get('/user', function (Request $request) {
 // Logout
 Route::post('/logout', [AuthController::class, 'logout']);
 
-// Création d'utilisateur (même entreprise que l'admin connecté uniquement)
-Route::post('/register', [AuthController::class, 'register']);
+// Création d'utilisateur (même entreprise, super admin uniquement)
+Route::post('/register', [AuthController::class, 'register'])->middleware('role:super_admin');
 
 // Dashboard
 Route::get('/dashboard', [DashboardController::class, 'index']);
@@ -51,15 +51,21 @@ Route::post('companies/{id}/restore', [CompanyController::class, 'restore']);
 Route::apiResource('roles', RoleController::class);
 Route::post('roles/{id}/restore', [RoleController::class, 'restore']);
 
-// Role Users
-Route::apiResource('role-users', RoleUserController::class);
-Route::post('role-users/{id}/restore', [RoleUserController::class, 'restore']);
+// Gestion des utilisateurs et de leurs rôles : super admin uniquement
+Route::middleware('role:super_admin')->group(function () {
+    // Role Users
+    Route::apiResource('role-users', RoleUserController::class);
+    Route::post('role-users/{id}/restore', [RoleUserController::class, 'restore']);
 
-// Users
-Route::apiResource('users', UserController::class);
-// Get all roles
-Route::get('/get-roles/all', [UserController::class, 'getRoles']);
-Route::post('users/{id}/restore', [UserController::class, 'restore']);
+    // Users
+    Route::apiResource('users', UserController::class)->only(['store', 'update', 'destroy']);
+    // Get all roles
+    Route::get('/get-roles/all', [UserController::class, 'getRoles']);
+    Route::post('users/{id}/restore', [UserController::class, 'restore']);
+});
+
+// Lecture des utilisateurs de l'entreprise (caisse, rapports)
+Route::apiResource('users', UserController::class)->only(['index', 'show']);
 
 // Products
 // Route spécifique pour les produits pharmaceutiques (DOIT être avant apiResource)

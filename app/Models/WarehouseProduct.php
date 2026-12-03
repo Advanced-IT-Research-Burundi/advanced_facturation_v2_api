@@ -110,6 +110,30 @@ class WarehouseProduct extends Model
         return $this->belongsTo(StockMovement::class, 'last_stock_movement_id');
     }
 
+    /**
+     * Prix promotionnel du stock, sinon celui du produit.
+     */
+    public function promoPrice(): float
+    {
+        return (float) ($this->price_promo ?? $this->product?->price_promo ?? 0);
+    }
+
+    /**
+     * Prix unitaire HTVA réellement facturé au POS pour ce stock :
+     * le prix promo pour un super admin s'il existe, sinon products.price,
+     * et à défaut le prix unitaire du stock.
+     */
+    public function salePrice(bool $withPromo = false): float
+    {
+        $promoPrice = $this->promoPrice();
+
+        if ($withPromo && $promoPrice > 0) {
+            return $promoPrice;
+        }
+
+        return (float) ($this->product?->price ?: $this->unit_price);
+    }
+
     public function getAlertThresholdAttribute(): float
     {
         return (float) ($this->product?->quantite_alert ?? 0);

@@ -23,6 +23,11 @@ use Illuminate\Validation\ValidationException;
 
 class InvoiceController extends Controller
 {
+    /**
+     * Modes de paiement réglés dès la validation : espèces, banque, argent électronique (le crédit reste impayé).
+     */
+    private const PAID_ON_VALIDATION_PAYMENT_TYPES = ['1', '2', '4'];
+
     protected $stockService;
 
     protected $obrService;
@@ -362,12 +367,9 @@ class InvoiceController extends Controller
                 $isValidated
                 && $validated['invoice_action'] === 'POS'
                 && $validated['invoice_type'] === 'FN'
-                && in_array($validated['payment_type'], ['1', '2'], true)
+                && in_array($validated['payment_type'], self::PAID_ON_VALIDATION_PAYMENT_TYPES, true)
             ) {
-                $paymentMethod = [
-                    '1' => 'cash',
-                    '2' => 'bank_transfer',
-                ][$validated['payment_type']];
+                $paymentMethod = $this->autoPaymentMethod($validated['payment_type'], $selectedPaymentMethod);
 
                 $payment = Payment::create([
                     'invoice_id' => $invoice->id,
@@ -684,8 +686,8 @@ class InvoiceController extends Controller
             }
 
             // 4. Enregistrement Paiement & Caisse si payé
-            if ($invoice->invoice_type === 'FN' && in_array($invoice->payment_type, ['1', '2'], true)) {
-                $paymentMethod = $invoice->payment_type === '1' ? 'cash' : 'bank_transfer';
+            if ($invoice->invoice_type === 'FN' && in_array($invoice->payment_type, self::PAID_ON_VALIDATION_PAYMENT_TYPES, true)) {
+                $paymentMethod = $this->autoPaymentMethod($invoice->payment_type, $invoice->paymentMethod);
 
                 $cashRegister = null;
                 if ($invoice->payment_type === '1') {
@@ -1160,5 +1162,17 @@ class InvoiceController extends Controller
         }
 
         return $stockRestored;
+    }
+
+    /**
+     * Méthode du paiement enregistré automatiquement selon le mode de paiement de la facture.
+     */
+    private function autoPaymentMethod(string $paymentType, ?PaymentMethod $paymentMethod): string
+    {
+        return match ($paymentType) {
+            '1' => 'cash',
+            '2' => 'bank_transfer',
+            default => $paymentMethod?->method_type === 'other' ? 'other' : 'mobile_money',
+        };
     }
 }

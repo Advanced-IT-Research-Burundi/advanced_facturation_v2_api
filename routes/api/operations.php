@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\ActivityLogController;
 use App\Http\Controllers\Api\AnalyticsController;
 use App\Http\Controllers\Api\BankDepositController;
 use App\Http\Controllers\Api\BankTransferController;
+use App\Http\Controllers\Api\BankWithdrawalController;
 use App\Http\Controllers\Api\CashRegisterController;
 use App\Http\Controllers\Api\CashTransferController;
 use App\Http\Controllers\Api\CurrencyController;
@@ -91,7 +92,7 @@ Route::get('analytics/dashboard-stats', [AnalyticsController::class, 'dashboardS
 // Reports
 Route::get('reports/sales', [ReportController::class, 'sales']);
 Route::get('reports/payments-by-method', [ReportController::class, 'paymentsByMethod']);
-Route::get('reports/profit', [ReportController::class, 'profit']);
+Route::get('reports/profit', [ReportController::class, 'profit'])->middleware('role:admin,super_admin');
 Route::get('reports/invoices-history', [ReportController::class, 'invoicesHistory']);
 Route::get('reports/stock-sheet', [ReportController::class, 'stockSheet']);
 Route::get('reports/stock-movements', [ReportController::class, 'stockMovements']);
@@ -127,6 +128,12 @@ Route::post('bank-transfers', [BankTransferController::class, 'store']);
 Route::post('bank-transfers/{id}/accept', [BankTransferController::class, 'accept']);
 Route::post('bank-transfers/{id}/reject', [BankTransferController::class, 'reject']);
 Route::post('bank-transfers/{id}/cancel', [BankTransferController::class, 'cancel']);
+// Sorties de la caisse Banque : vers la banque (validée par l'admin) ou vers la caisse d'un utilisateur (validée par le destinataire)
+Route::get('bank-withdrawals', [BankWithdrawalController::class, 'index']);
+Route::post('bank-withdrawals', [BankWithdrawalController::class, 'store']);
+Route::post('bank-withdrawals/{id}/accept', [BankWithdrawalController::class, 'accept']);
+Route::post('bank-withdrawals/{id}/reject', [BankWithdrawalController::class, 'reject']);
+Route::post('bank-withdrawals/{id}/cancel', [BankWithdrawalController::class, 'cancel']);
 Route::get('cash-registers/current', [CashRegisterController::class, 'current']);
 Route::get('cash-registers/daily-summary', [CashRegisterController::class, 'dailySummary']);
 Route::post('cash-registers/open', [CashRegisterController::class, 'open']);
@@ -173,6 +180,7 @@ Route::apiResource('activity-logs', ActivityLogController::class)->only(['index'
 // =============================================
 Route::get('export/products-template', [ImportExportController::class, 'downloadProductTemplate']);
 Route::get('export/products', [ImportExportController::class, 'exportProducts']);
+Route::get('export/sales/preview', [ImportExportController::class, 'previewSales']);
 Route::get('export/sales', [ImportExportController::class, 'exportSales']);
 Route::post('import/products/preview', [ImportExportController::class, 'previewProductImport']);
 Route::post('import/products', [ImportExportController::class, 'importProducts']);

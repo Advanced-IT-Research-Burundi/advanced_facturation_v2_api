@@ -15,6 +15,7 @@ use Maatwebsite\Excel\Concerns\WithStyles;
 use Maatwebsite\Excel\DefaultValueBinder;
 use Maatwebsite\Excel\Events\AfterSheet;
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
@@ -44,16 +45,58 @@ class SalesExport extends DefaultValueBinder implements FromQuery, WithColumnFor
         'RC' => 'Reçu de Caisse',
     ];
 
+    /**
+     * Colonnes disponibles, dans l'ordre du fichier.
+     *
+     * @var array<string, array{label: string, width: int, format?: string, total?: bool}>
+     */
+    public const COLUMNS = [
+        'invoice_number' => ['label' => 'N° Facture', 'width' => 18],
+        'date' => ['label' => 'Date', 'width' => 18, 'format' => 'dd/mm/yyyy hh:mm'],
+        'invoice_type' => ['label' => 'Type de facture', 'width' => 18],
+        'status' => ['label' => 'Statut', 'width' => 12],
+        'customer' => ['label' => 'Client', 'width' => 28],
+        'customer_tin' => ['label' => 'NIF client', 'width' => 16],
+        'seller' => ['label' => 'Vendu par', 'width' => 20],
+        'seller_tin' => ['label' => 'NIF vendeur', 'width' => 16],
+        'payment_type' => ['label' => 'Mode de paiement', 'width' => 18],
+        'product' => ['label' => 'Produit', 'width' => 35],
+        'quantity' => ['label' => 'Quantité', 'width' => 10],
+        'unit_price_htva' => ['label' => 'Prix unitaire HTVA', 'width' => 18, 'format' => self::AMOUNT_FORMAT],
+        'amount_htva' => ['label' => 'Montant HTVA', 'width' => 16, 'format' => self::AMOUNT_FORMAT, 'total' => true],
+        'tva' => ['label' => 'TVA', 'width' => 14, 'format' => self::AMOUNT_FORMAT, 'total' => true],
+        'amount_tvac' => ['label' => 'Montant TVAC', 'width' => 16, 'format' => self::AMOUNT_FORMAT, 'total' => true],
+    ];
+
+    /** @var array<int, string> */
+    private array $columns;
+
+    /**
+     * @param  array<int, string>|null  $columns  Clés de self::COLUMNS à exporter (toutes par défaut)
+     */
     public function __construct(
         private string $startDate,
         private string $endDate,
         private bool $includeUnvalidated = false,
-    ) {}
+        ?array $columns = null,
+    ) {
+        $this->columns = $columns
+            ? array_values(array_intersect(array_keys(self::COLUMNS), $columns))
+            : array_keys(self::COLUMNS);
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function columns(): array
+    {
+        return $this->columns;
+    }
 
     public function query(): Builder
     {
         return Invoice::query()
-            ->with(['customer', 'user', 'invoiceItems.product:id,item_designation'])
+            ->with(['customer', 'user', 'company:id,tp_TIN', 'invoiceItems.product:id,item_designation'])
             ->whereHas('invoiceItems')
             // Les proformas et les avoirs ne sont pas des ventes
             ->whereIn('invoice_type', array_keys(self::INVOICE_TYPES))
@@ -69,21 +112,7 @@ class SalesExport extends DefaultValueBinder implements FromQuery, WithColumnFor
 
     public function headings(): array
     {
-        return [
-            'N° Facture',
-            'Date',
-            'Type de facture',
-            'Statut',
-            'Client',
-            'Vendu par',
-            'Mode de paiement',
-            'Produit',
-            'Quantité',
-            'Prix unitaire HTVA',
-            'Montant HTVA',
-            'TVA',
-            'Montant TVAC',
-        ];
+        return array_map(fn (string $key) => self::COLUMNS[$key]['label'], $this->columns);
     }
 
     /**
@@ -91,23 +120,57 @@ class SalesExport extends DefaultValueBinder implements FromQuery, WithColumnFor
      */
     public function map($invoice): array
     {
+        return array_map(function (array $row) {
+            $row['date'] = $row['date'] ? Date::dateTimeToExcel($row['date']) : null;
+
+            return array_map(fn (string $key) => $row[$key], $this->columns);
+        }, $this->rowsFor($invoice));
+    }
+
+    /**
+     * Lignes de l'export (une par article vendu), avec les mêmes colonnes que
+     * le fichier Excel, pour l'aperçu à l'écran et l'export PDF.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function previewRows(): array
+    {
+        $rows = [];
+
+        foreach ($this->query()->cursor() as $invoice) {
+            foreach ($this->rowsFor($invoice) as $row) {
+                $row['date'] = $row['date']?->format('Y-m-d H:i:s');
+                $rows[] = $row;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function rowsFor(Invoice $invoice): array
+    {
         return $invoice->invoiceItems->map(function ($item) use ($invoice) {
             $amountHtva = round($item->item_price_nvat * $item->item_quantity, 2);
 
             return [
-                $invoice->invoice_number,
-                Date::dateTimeToExcel($invoice->invoice_date),
-                self::INVOICE_TYPES[$invoice->invoice_type],
-                $invoice->is_validated ? 'Validée' : 'Non validée',
-                $invoice->customer?->customer_name ?? $invoice->customer_name ?? 'Client Anonyme',
-                $invoice->user?->name ?? 'Inconnu',
-                self::PAYMENT_TYPES[$invoice->payment_type] ?? $invoice->payment_type ?? 'Espèces',
-                $item->item_designation ?? $item->product?->item_designation,
-                $item->item_quantity,
-                $item->item_price_nvat,
-                $amountHtva,
-                round($item->item_total_amount - $amountHtva, 2),
-                $item->item_total_amount,
+                'invoice_number' => $invoice->invoice_number,
+                'date' => $invoice->invoice_date,
+                'invoice_type' => self::INVOICE_TYPES[$invoice->invoice_type],
+                'status' => $invoice->is_validated ? 'Validée' : 'Non validée',
+                'customer' => $invoice->customer?->customer_name ?? $invoice->customer_name ?? 'Client Anonyme',
+                'customer_tin' => $invoice->customer_TIN ?: $invoice->customer?->customer_TIN,
+                'seller' => $invoice->user?->name ?? 'Inconnu',
+                'seller_tin' => $invoice->tp_TIN ?: $invoice->company?->tp_TIN,
+                'payment_type' => self::PAYMENT_TYPES[$invoice->payment_type] ?? $invoice->payment_type ?? 'Espèces',
+                'product' => $item->item_designation ?? $item->product?->item_designation,
+                'quantity' => $item->item_quantity,
+                'unit_price_htva' => $item->item_price_nvat,
+                'amount_htva' => $amountHtva,
+                'tva' => round($item->item_total_amount - $amountHtva, 2),
+                'amount_tvac' => $item->item_total_amount,
             ];
         })->all();
     }
@@ -129,32 +192,24 @@ class SalesExport extends DefaultValueBinder implements FromQuery, WithColumnFor
 
     public function columnFormats(): array
     {
-        return [
-            'B' => 'dd/mm/yyyy hh:mm',
-            'J' => self::AMOUNT_FORMAT,
-            'K' => self::AMOUNT_FORMAT,
-            'L' => self::AMOUNT_FORMAT,
-            'M' => self::AMOUNT_FORMAT,
-        ];
+        $formats = [];
+        foreach ($this->columns as $index => $key) {
+            if (isset(self::COLUMNS[$key]['format'])) {
+                $formats[$this->letter($index)] = self::COLUMNS[$key]['format'];
+            }
+        }
+
+        return $formats;
     }
 
     public function columnWidths(): array
     {
-        return [
-            'A' => 18,
-            'B' => 18,
-            'C' => 18,
-            'D' => 12,
-            'E' => 28,
-            'F' => 20,
-            'G' => 18,
-            'H' => 35,
-            'I' => 10,
-            'J' => 18,
-            'K' => 16,
-            'L' => 14,
-            'M' => 16,
-        ];
+        $widths = [];
+        foreach ($this->columns as $index => $key) {
+            $widths[$this->letter($index)] = self::COLUMNS[$key]['width'];
+        }
+
+        return $widths;
     }
 
     public function styles(Worksheet $sheet): array
@@ -180,17 +235,27 @@ class SalesExport extends DefaultValueBinder implements FromQuery, WithColumnFor
                 $sheet = $event->sheet->getDelegate();
                 $lastRow = $sheet->getHighestDataRow();
                 $totalRow = $lastRow + 1;
+                $lastColumn = $this->letter(count($this->columns) - 1);
 
                 $sheet->freezePane('A2');
-                $sheet->setAutoFilter("A1:M{$lastRow}");
+                $sheet->setAutoFilter("A1:{$lastColumn}{$lastRow}");
 
                 $sheet->setCellValueExplicit("A{$totalRow}", 'TOTAL', DataType::TYPE_STRING);
-                foreach (['K', 'L', 'M'] as $column) {
+                foreach ($this->columns as $index => $key) {
+                    if (empty(self::COLUMNS[$key]['total'])) {
+                        continue;
+                    }
+                    $column = $this->letter($index);
                     $sheet->setCellValueExplicit("{$column}{$totalRow}", "=SUM({$column}2:{$column}{$lastRow})", DataType::TYPE_FORMULA);
                     $sheet->getStyle("{$column}{$totalRow}")->getNumberFormat()->setFormatCode(self::AMOUNT_FORMAT);
                 }
-                $sheet->getStyle("A{$totalRow}:M{$totalRow}")->getFont()->setBold(true);
+                $sheet->getStyle("A{$totalRow}:{$lastColumn}{$totalRow}")->getFont()->setBold(true);
             },
         ];
+    }
+
+    private function letter(int $index): string
+    {
+        return Coordinate::stringFromColumnIndex($index + 1);
     }
 }

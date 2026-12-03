@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\Depense;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -27,6 +28,7 @@ class ProfitReportTest extends TestCase
 
         $this->company = Company::factory()->create();
         $this->user = User::factory()->create(['company_id' => $this->company->id]);
+        $this->user->roles()->attach(Role::factory()->create(['name' => 'admin', 'permissions' => []]));
         $this->product = Product::factory()->create([
             'company_id' => $this->company->id,
             'item_designation' => 'Produit bénéfice',

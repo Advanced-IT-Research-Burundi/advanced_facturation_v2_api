@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Company;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -45,10 +46,10 @@ class AuthenticationSecurityTest extends TestCase
         $response->assertUnauthorized();
     }
 
-    public function test_authenticated_admin_can_create_user_in_own_company(): void
+    public function test_authenticated_super_admin_can_create_user_in_own_company(): void
     {
         $admin = $this->createCompanyAndAdmin();
-        $admin->assignRole(\App\Models\Role::firstOrCreate(['name' => 'admin']));
+        $admin->assignRole(Role::firstOrCreate(['name' => 'super_admin']));
         $admin->load('roles');
         Sanctum::actingAs($admin);
 
@@ -73,7 +74,7 @@ class AuthenticationSecurityTest extends TestCase
     public function test_users_index_is_scoped_to_authenticated_company(): void
     {
         $adminA = $this->createCompanyAndAdmin();
-        $adminA->assignRole(\App\Models\Role::firstOrCreate(['name' => 'admin']));
+        $adminA->assignRole(Role::firstOrCreate(['name' => 'admin']));
         $adminA->load('roles');
         $adminB = $this->createCompanyAndAdmin();
 

@@ -73,7 +73,9 @@ class SalesExportTest extends TestCase
 
         $response->assertOk();
 
-        return IOFactory::load($response->getFile()->getPathname())->getActiveSheet();
+        $extension = ($params['format'] ?? 'xlsx') === 'xls' ? 'Xls' : 'Xlsx';
+
+        return IOFactory::createReader($extension)->load($response->getFile()->getPathname())->getActiveSheet();
     }
 
     public function test_exports_one_row_per_item_with_totals(): void
@@ -94,18 +96,18 @@ class SalesExportTest extends TestCase
 
         $this->assertSame('FACT-1', $sheet->getCell('A2')->getValue());
         $this->assertSame('15/03/2026 10:30', $sheet->getCell('B2')->getFormattedValue());
-        $this->assertSame('Espèces', $sheet->getCell('G2')->getValue());
-        $this->assertSame('Article FACT-1', $sheet->getCell('H2')->getValue());
-        $this->assertEquals(2000, $sheet->getCell('K2')->getValue());
-        $this->assertEquals(360, $sheet->getCell('L2')->getValue());
-        $this->assertEquals(2360, $sheet->getCell('M2')->getValue());
-        $this->assertSame('Second article', $sheet->getCell('H3')->getValue());
+        $this->assertSame('Espèces', $sheet->getCell('I2')->getValue());
+        $this->assertSame('Article FACT-1', $sheet->getCell('J2')->getValue());
+        $this->assertEquals(2000, $sheet->getCell('M2')->getValue());
+        $this->assertEquals(360, $sheet->getCell('N2')->getValue());
+        $this->assertEquals(2360, $sheet->getCell('O2')->getValue());
+        $this->assertSame('Second article', $sheet->getCell('J3')->getValue());
 
         $this->assertSame('TOTAL', $sheet->getCell('A4')->getValue());
-        $this->assertEquals(2500, $sheet->getCell('K4')->getCalculatedValue());
-        $this->assertEquals(360, $sheet->getCell('L4')->getCalculatedValue());
-        $this->assertEquals(2860, $sheet->getCell('M4')->getCalculatedValue());
-        $this->assertSame('2,860.00', $sheet->getCell('M4')->getFormattedValue());
+        $this->assertEquals(2500, $sheet->getCell('M4')->getCalculatedValue());
+        $this->assertEquals(360, $sheet->getCell('N4')->getCalculatedValue());
+        $this->assertEquals(2860, $sheet->getCell('O4')->getCalculatedValue());
+        $this->assertSame('2,860.00', $sheet->getCell('O4')->getFormattedValue());
     }
 
     public function test_only_exports_sales_of_the_chosen_period(): void
@@ -166,8 +168,8 @@ class SalesExportTest extends TestCase
 
         $sheet = $this->downloadSheet();
 
-        $this->assertSame('=1+1', $sheet->getCell('H2')->getValue());
-        $this->assertSame('s', $sheet->getCell('H2')->getDataType());
+        $this->assertSame('=1+1', $sheet->getCell('J2')->getValue());
+        $this->assertSame('s', $sheet->getCell('J2')->getDataType());
     }
 
     public function test_returns_not_found_when_period_has_no_sales(): void
@@ -186,5 +188,125 @@ class SalesExportTest extends TestCase
         $this->getJson('/api/export/sales?start_date=2026-03-31&end_date=2026-03-01')
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['end_date']);
+    }
+
+    public function test_preview_returns_export_rows_and_totals(): void
+    {
+        $invoice = $this->createInvoice('FACT-1');
+        $invoice->invoiceItems()->create([
+            'item_designation' => 'Second article',
+            'item_quantity' => 1,
+            'item_price' => 500,
+            'item_price_nvat' => 500,
+            'vat' => 0,
+            'item_price_wvat' => 500,
+            'item_total_amount' => 500,
+            'user_id' => $this->user->id,
+        ]);
+        $this->createInvoice('BROUILLON', ['is_validated' => false]);
+
+        $response = $this->getJson('/api/export/sales/preview?start_date=2026-03-01&end_date=2026-03-31')
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonCount(2, 'data.rows')
+            ->assertJsonPath('data.rows.0.invoice_number', 'FACT-1')
+            ->assertJsonPath('data.rows.0.date', '2026-03-15 10:30:00')
+            ->assertJsonPath('data.rows.0.payment_type', 'Espèces')
+            ->assertJsonPath('data.rows.1.product', 'Second article')
+            ->assertJsonPath('data.totals.invoices_count', 1);
+
+        $this->assertEquals(2500, $response->json('data.totals.amount_htva'));
+        $this->assertEquals(360, $response->json('data.totals.tva'));
+        $this->assertEquals(2860, $response->json('data.totals.amount_tvac'));
+    }
+
+    public function test_preview_can_include_unvalidated_invoices(): void
+    {
+        $this->createInvoice('BROUILLON', ['is_validated' => false]);
+
+        $this->getJson('/api/export/sales/preview?start_date=2026-03-01&end_date=2026-03-31&include_unvalidated=1')
+            ->assertOk()
+            ->assertJsonPath('data.rows.0.status', 'Non validée');
+    }
+
+    public function test_preview_returns_empty_rows_when_period_has_no_sales(): void
+    {
+        $this->getJson('/api/export/sales/preview?start_date=2026-03-01&end_date=2026-03-31')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.rows')
+            ->assertJsonPath('data.totals.invoices_count', 0);
+    }
+
+    public function test_preview_validates_the_period(): void
+    {
+        $this->getJson('/api/export/sales/preview?start_date=2026-03-31&end_date=2026-03-01')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['end_date']);
+    }
+
+    public function test_exports_customer_and_seller_tin(): void
+    {
+        $this->company->update(['tp_TIN' => '4000000001']);
+        $this->createInvoice('FACT-1', ['customer_TIN' => '4000000099', 'tp_TIN' => '']);
+
+        $sheet = $this->downloadSheet();
+
+        $this->assertSame('NIF client', $sheet->getCell('F1')->getValue());
+        $this->assertSame('4000000099', $sheet->getCell('F2')->getValue());
+        $this->assertSame('NIF vendeur', $sheet->getCell('H1')->getValue());
+        $this->assertSame('4000000001', $sheet->getCell('H2')->getValue());
+    }
+
+    public function test_exports_only_the_chosen_columns_in_file_order(): void
+    {
+        $this->createInvoice('FACT-1', ['customer_TIN' => '4000000099']);
+
+        $sheet = $this->downloadSheet(['columns' => ['amount_tvac', 'invoice_number', 'customer_tin']]);
+
+        $this->assertSame('N° Facture', $sheet->getCell('A1')->getValue());
+        $this->assertSame('NIF client', $sheet->getCell('B1')->getValue());
+        $this->assertSame('Montant TVAC', $sheet->getCell('C1')->getValue());
+        $this->assertNull($sheet->getCell('D1')->getValue());
+        $this->assertSame('FACT-1', $sheet->getCell('A2')->getValue());
+        $this->assertEquals(2360, $sheet->getCell('C2')->getValue());
+        $this->assertSame('TOTAL', $sheet->getCell('A3')->getValue());
+        $this->assertEquals(2360, $sheet->getCell('C3')->getCalculatedValue());
+    }
+
+    public function test_can_export_to_legacy_xls_format(): void
+    {
+        $this->createInvoice('FACT-1');
+
+        $response = $this->get('/api/export/sales?start_date=2026-03-01&end_date=2026-03-31&format=xls');
+        $response->assertOk();
+        $this->assertStringEndsWith('.xls', $response->headers->get('content-disposition'));
+
+        $sheet = $this->downloadSheet(['format' => 'xls']);
+
+        $this->assertSame('FACT-1', $sheet->getCell('A2')->getValue());
+        $this->assertSame('TOTAL', $sheet->getCell('A3')->getValue());
+        $this->assertEquals(2360, $sheet->getCell('O3')->getCalculatedValue());
+    }
+
+    public function test_rejects_unknown_columns_and_formats(): void
+    {
+        $this->getJson('/api/export/sales?start_date=2026-03-01&end_date=2026-03-31&columns[]=password')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['columns.0']);
+
+        $this->getJson('/api/export/sales?start_date=2026-03-01&end_date=2026-03-31&format=ods')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['format']);
+    }
+
+    public function test_preview_lists_available_columns_and_tin(): void
+    {
+        $this->createInvoice('FACT-1', ['customer_TIN' => '4000000099', 'tp_TIN' => '4000000001']);
+
+        $this->getJson('/api/export/sales/preview?start_date=2026-03-01&end_date=2026-03-31')
+            ->assertOk()
+            ->assertJsonPath('data.available_columns.5', ['key' => 'customer_tin', 'label' => 'NIF client'])
+            ->assertJsonPath('data.rows.0.customer_tin', '4000000099')
+            ->assertJsonPath('data.rows.0.seller_tin', '4000000001');
     }
 }

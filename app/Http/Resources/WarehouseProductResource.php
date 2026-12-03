@@ -14,29 +14,22 @@ class WarehouseProductResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $promoPrice = (float) ($this->price_promo ?? $this->product?->price_promo ?? 0);
-        $basePrice = $this->product?->price ?: $this->unit_price;
         // Le bénéfice se calcule sur le prix de vente HTVA du stock et son prix d'achat réel.
         $sellingPrice = (float) ($this->unit_price ?? 0);
         $purchasePrice = (float) ($this->purchase_price ?? 0);
         $unitProfit = $sellingPrice - $purchasePrice;
-        $roles = $request->user()?->roles ?? collect();
-        $isSuperAdmin = $roles->contains(function ($role) {
-            return in_array(strtolower($role->name ?? ''), ['super_admin', 'superadmin'], true)
-                || strtolower($role->label ?? '') === 'super administrateur';
-        });
 
         return [
             'id' => $this->product_id,
             'warehouse_product_id' => $this->id,
             'name' => $this->product?->item_designation,
-            'price' => $isSuperAdmin && $promoPrice > 0 ? $promoPrice : $basePrice,
+            'price' => $this->salePrice((bool) $request->user()?->isSuperAdmin()),
             'unit_price' => $this->unit_price,
             'purchase_price' => $purchasePrice,
             'profit' => round($unitProfit, 2),
             'profit_margin' => $sellingPrice > 0 ? round(($unitProfit / $sellingPrice) * 100, 2) : 0,
             'total_profit' => round($unitProfit * (float) ($this->quantity ?? 0), 2),
-            'price_promo' => $promoPrice,
+            'price_promo' => $this->promoPrice(),
             'category' => $this->product?->categoryProduct?->name,
             'libelle' => $this->product?->libelle?->name,
             'libelle_price' => $this->product?->libelle?->price,

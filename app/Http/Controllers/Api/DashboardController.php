@@ -6,8 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Invoice;
 use App\Models\User;
 use App\Models\WarehouseProduct;
-use Illuminate\Http\Request;
 use Carbon\Carbon;
+use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
@@ -15,10 +15,12 @@ class DashboardController extends Controller
     {
         $user = $request->user();
         $companyId = $user->company_id;
+        // Hors admin : ses propres factures des 30 derniers jours, sans comparaison au mois précédent
+        $onlyOwnHistory = ! $user->isAdministrator();
 
-        // Période actuelle (ce mois)
-        $currentMonthStart = Carbon::now()->startOfMonth();
-        $currentMonthEnd = Carbon::now()->endOfMonth();
+        // Période actuelle (ce mois, ou les 30 derniers jours hors admin)
+        $currentMonthStart = $onlyOwnHistory ? Invoice::dashboardHistoryStart() : Carbon::now()->startOfMonth();
+        $currentMonthEnd = $onlyOwnHistory ? Carbon::now() : Carbon::now()->endOfMonth();
 
         // Période précédente (mois dernier)
         $lastMonthStart = Carbon::now()->subMonth()->startOfMonth();
@@ -26,11 +28,12 @@ class DashboardController extends Controller
 
         // 1. Revenu Total (ce mois)
         $currentRevenue = Invoice::where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->whereBetween('created_at', [$currentMonthStart, $currentMonthEnd])
             ->sum('invoice_total_amount');
 
         // Revenu du mois dernier (pour calculer la croissance)
-        $lastMonthRevenue = Invoice::where('company_id', $companyId)
+        $lastMonthRevenue = $onlyOwnHistory ? 0 : Invoice::where('company_id', $companyId)
             ->whereBetween('created_at', [$lastMonthStart, $lastMonthEnd])
             ->sum('invoice_total_amount');
 
@@ -65,10 +68,11 @@ class DashboardController extends Controller
 
         // 4. Croissance globale (basée sur les factures)
         $currentMonthInvoices = Invoice::where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->whereBetween('created_at', [$currentMonthStart, $currentMonthEnd])
             ->count();
 
-        $lastMonthInvoices = Invoice::where('company_id', $companyId)
+        $lastMonthInvoices = $onlyOwnHistory ? 0 : Invoice::where('company_id', $companyId)
             ->whereBetween('created_at', [$lastMonthStart, $lastMonthEnd])
             ->count();
 
@@ -79,6 +83,7 @@ class DashboardController extends Controller
 
         // 5. Factures Récentes
         $recentInvoices = Invoice::where('company_id', $companyId)
+            ->visibleOnDashboard($user)
             ->with('customer:id,customer_name')
             ->orderBy('created_at', 'desc')
             ->take(min((int) $request->get('limit', 5), 200))

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Traits\HasCompanyId;
 use App\Services\ObrService;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -189,6 +190,24 @@ class Invoice extends Model
     /**
      * Ventes validées payées par argent électronique (mode 4 : Lumicash, Ecocash...)
      */
+    /**
+     * Hors admin / super admin, le tableau de bord ne montre que ses propres factures des 30 derniers jours.
+     */
+    public function scopeVisibleOnDashboard($query, User $user)
+    {
+        if ($user->isAdministrator()) {
+            return $query;
+        }
+
+        return $query->where($this->qualifyColumn('user_id'), $user->id)
+            ->where($this->qualifyColumn('created_at'), '>=', static::dashboardHistoryStart());
+    }
+
+    public static function dashboardHistoryStart(): Carbon
+    {
+        return Carbon::now()->subDays(30)->startOfDay();
+    }
+
     public function scopeElectronicMoneySales($query)
     {
         return $query->where('invoice_type', 'FN')

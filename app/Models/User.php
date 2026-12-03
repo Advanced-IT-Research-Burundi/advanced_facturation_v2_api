@@ -128,6 +128,17 @@ class User extends Authenticatable
         });
     }
 
+    /**
+     * Super administrateur : le POS lui facture le prix promotionnel.
+     */
+    public function isSuperAdmin(): bool
+    {
+        return $this->roles->contains(function ($role) {
+            return in_array(strtolower($role->name ?? ''), ['super_admin', 'superadmin'], true)
+                || strtolower($role->label ?? '') === 'super administrateur';
+        });
+    }
+
     public function hasRole($role)
     {
         $roles = $this->roles->pluck('name')
