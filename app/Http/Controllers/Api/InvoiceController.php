@@ -28,6 +28,20 @@ class InvoiceController extends Controller
      */
     private const PAID_ON_VALIDATION_PAYMENT_TYPES = ['1', '2', '4'];
 
+    /**
+     * Anciens libellés envoyés par certains écrans (facture de service) à la place des codes.
+     */
+    private const PAYMENT_TYPE_ALIASES = [
+        'cash' => '1',
+        'especes' => '1',
+        'bank' => '2',
+        'banque' => '2',
+        'credit' => '3',
+        'mobile' => '4',
+        'mobile_money' => '4',
+        'other' => '4',
+    ];
+
     protected $stockService;
 
     protected $obrService;
@@ -158,6 +172,8 @@ class InvoiceController extends Controller
      */
     public function store(Request $request)
     {
+        $this->normalizePaymentType($request);
+
         $validated = $request->validate([
             'invoice_type' => 'required|in:FN,FP,FA,FC,RC',
             'invoice_action' => 'required|in:SERVICE,POS',
@@ -363,11 +379,13 @@ class InvoiceController extends Controller
                 );
             }
 
+            // Paiement enregistré dès la création : ventes POS payées, et toute vente
+            // par argent électronique (facture de service comprise)
             if (
                 $isValidated
-                && $validated['invoice_action'] === 'POS'
                 && $validated['invoice_type'] === 'FN'
                 && in_array($validated['payment_type'], self::PAID_ON_VALIDATION_PAYMENT_TYPES, true)
+                && ($validated['invoice_action'] === 'POS' || $validated['payment_type'] === '4')
             ) {
                 $paymentMethod = $this->autoPaymentMethod($validated['payment_type'], $selectedPaymentMethod);
 
@@ -377,7 +395,7 @@ class InvoiceController extends Controller
                     'payment_date' => now(),
                     'payment_method' => $paymentMethod,
                     'reference' => $invoice->invoice_number,
-                    'note' => 'Paiement enregistré lors de la création de la facture POS.',
+                    'note' => 'Paiement enregistré lors de la création de la facture.',
                     'created_by' => auth()->id(),
                     'company_id' => $company->id,
                 ]);
@@ -552,6 +570,8 @@ class InvoiceController extends Controller
      */
     public function validateInvoice(Request $request, Invoice $invoice)
     {
+        $this->normalizePaymentType($request);
+
         if ($invoice->is_cancelled) {
             return response()->json([
                 'success' => false,
@@ -1162,6 +1182,18 @@ class InvoiceController extends Controller
         }
 
         return $stockRestored;
+    }
+
+    /**
+     * Remplace un libellé de mode de paiement (« mobile », « cash »…) par son code.
+     */
+    private function normalizePaymentType(Request $request): void
+    {
+        $paymentType = $request->input('payment_type');
+
+        if (is_string($paymentType) && isset(self::PAYMENT_TYPE_ALIASES[strtolower($paymentType)])) {
+            $request->merge(['payment_type' => self::PAYMENT_TYPE_ALIASES[strtolower($paymentType)]]);
+        }
     }
 
     /**
